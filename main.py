@@ -508,9 +508,19 @@ async def scheduler_loop(bot: Bot):
 
 async def main():
     if not config.BOT_TOKEN:
+        p = config.ENV_PATH
+        if not p.exists():
+            raise SystemExit(
+                f"Файл .env не найден: {p}\n"
+                "Создай его рядом с config.py (шаблон — .env.example)."
+            )
+        size = p.stat().st_size
         raise SystemExit(
-            "Не задан BOT_TOKEN.\n"
-            "Скопируй .env.example в .env и впиши токен от @BotFather."
+            f"Файл .env найден ({size} байт), но BOT_TOKEN пуст или не прочитан.\n"
+            "Проверь:\n"
+            " 1) файл сохранён — открой вкладку .env и нажми Ctrl+S;\n"
+            "  2) первая строка ровно: BOT_TOKEN=9079697764:AA...\n"
+            "  3) .env лежит рядом с config.py (не в другой папке)."
         )
     bot = Bot(
         token=config.BOT_TOKEN,

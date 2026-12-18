@@ -2,10 +2,33 @@
 import os
 from pathlib import Path
 
-from dotenv import load_dotenv
-
 BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+ENV_PATH = BASE_DIR / ".env"
+
+
+def _load_env(path: Path) -> None:
+    """Читает .env вручную: переживает BOM, CRLF, пробелы и кавычки.
+
+    Формат: KEY=VALUE. Пустые строки и строки с # — комментарии.
+    """
+    if not path.exists():
+        return
+    raw = path.read_bytes()
+    if raw.startswith(b"\xef\xbb\xbf"):  # BOM мешает обычным парсерам
+        raw = raw[3:]
+    text = raw.decode("utf-8", errors="replace")
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and not os.environ.get(key):
+            os.environ[key] = value
+
+
+_load_env(ENV_PATH)
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 TIMEZONE = os.getenv("TIMEZONE", "Europe/Moscow").strip()
