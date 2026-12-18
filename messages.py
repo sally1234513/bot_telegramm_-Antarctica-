@@ -113,6 +113,7 @@ HELP_TEXT = (
     "/now — прямо сейчас прислать комплимент 💝\n"
     "/time 09:00 — установить время утреннего сообщения ⏰\n"
     "/dates — все важные даты и отсчёт до них 🗓\n"
+    "/rose — твоя виртуальная роза 🌹\n"
     "/countdown 31.12.2026 — отсчёт до своей даты 📅\n"
     "/status — что запланировано 📋\n"
     "/help — эта подсказка\n"
@@ -142,7 +143,8 @@ def _fmt(template: str, ctx: dict) -> str:
 
 def compose_daily(day_index: int, last_pick: dict,
                   countdown: date | None = None,
-                  today: date | None = None) -> tuple[str, dict]:
+                  today: date | None = None,
+                  rose_line: str | None = None) -> tuple[str, dict]:
     """Собирает сообщение дня: приветствие + основное + отсчёт + подпись.
 
     Возвращает (текст, обновлённые индексы last_pick).
@@ -189,6 +191,11 @@ def compose_daily(day_index: int, last_pick: dict,
             continue  # уже поздравили выше
         parts.append("")
         parts.append(format_countdown_line(ev, days))
+
+    # --- статус виртуальной розы ---
+    if rose_line:
+        parts.append("")
+        parts.append(rose_line)
 
     parts.append("")
     parts.append(_fmt(random.choice(SIGN_OFFS), ctx))

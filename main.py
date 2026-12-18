@@ -6,17 +6,19 @@
 import asyncio
 import html
 import logging
-from datetime import datetime, timedelta, time as dtime
+from datetime import date, datetime, timedelta, time as dtime
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
-from aiogram.types import (BotCommand, KeyboardButton, Message,
+from aiogram.types import (BotCommand, CallbackQuery, InlineKeyboardButton,
+                           InlineKeyboardMarkup, KeyboardButton, Message,
                            ReplyKeyboardMarkup)
 
 import config
 import messages
+import rose
 from important_dates import (days_together, load_dates, meeting_date,
                              plural_days, upcoming_events)
 from storage import Storage, normalize_time, parse_date
@@ -43,6 +45,7 @@ def main_keyboard(chat_id: int) -> ReplyKeyboardMarkup:
     rows = [[KeyboardButton(text="💌 Комплимент сейчас")]]
     if is_admin(chat_id):
         rows.append([KeyboardButton(text="💌 Отправить сообщение ей")])
+    rows.append([KeyboardButton(text="🌹 Роза")])
     rows.append([KeyboardButton(text="🗓 Даты"), KeyboardButton(text="📅 Мой статус")])
     rows.append([KeyboardButton(text="⏰ Время")])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
@@ -269,6 +272,87 @@ async def send_dates(message: Message):
 
 
 # --------------------------------------------------------------------------- #
+#  Виртуальная роза
+# --------------------------------------------------------------------------- #
+
+async def show_rose(message: Message):
+    sub = storage.get(message.chat.id)
+    today = datetime.now(get_tz()).date()
+    if sub and sub.rose_start:
+        try:
+            start = date.fromisoformat(sub.rose_start)
+        except ValueError:
+            start = None
+        if start:
+            await message.answer(
+                rose.compose_rose(start, today, sub.rose_origin or "")
+            )
+            return
+    # ещё не посажена — предлагаем выбрать день
+    launch = date.fromisoformat(storage.bot_launch)
+    buttons = [[
+        InlineKeyboardButton(
+            text=f"🌱 С первого дня бота ({launch.strftime('%d.%m.%Y')})",
+            callback_data="rose:bot",
+        )
+    ]]
+    meeting = meeting_date(load_dates())
+    if meeting and meeting.year:
+        d = date(meeting.year, meeting.month, meeting.day)
+        buttons.append([
+            InlineKeyboardButton(
+                text=f"💞 С даты знакомства ({d.strftime('%d.%m.%Y')})",
+                callback_data="rose:meeting",
+            )
+        ])
+    await message.answer(
+        "🌹 Пока роза не посажена. Выбери, с какого дня её растить:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+    )
+
+
+@dp.message(Command("rose"))
+async def cmd_rose(message: Message):
+    awaiting_forward.discard(message.chat.id)
+    awaiting_time.discard(message.chat.id)
+    awaiting_date.discard(message.chat.id)
+    await show_rose(message)
+
+
+@dp.message(F.text == "🌹 Роза")
+async def btn_rose(message: Message):
+    awaiting_forward.discard(message.chat.id)
+    awaiting_time.discard(message.chat.id)
+    awaiting_date.discard(message.chat.id)
+    await show_rose(message)
+
+
+@dp.callback_query(F.data.startswith("rose:"))
+async def cb_rose(callback: CallbackQuery):
+    kind = (callback.data or "").split(":", 1)[1]
+    today = datetime.now(get_tz()).date()
+    origin = "bot"
+    start = date.fromisoformat(storage.bot_launch)
+    if kind == "meeting":
+        meeting = meeting_date(load_dates())
+        if meeting and meeting.year:
+            start = date(meeting.year, meeting.month, meeting.day)
+            origin = "meeting"
+    storage.upsert(
+        callback.message.chat.id if callback.message else callback.from_user.id,
+        rose_start=start.isoformat(),
+        rose_origin=origin,
+    )
+    text = rose.compose_rose(start, today, origin)
+    await callback.answer("Посадила! 🌱")
+    if callback.message:
+        try:
+            await callback.message.edit_text(text)
+        except Exception:
+            await callback.message.answer(text)
+
+
+# --------------------------------------------------------------------------- #
 #  Админ: передать своё сообщение ей
 # --------------------------------------------------------------------------- #
 
@@ -389,9 +473,19 @@ async def scheduler_loop(bot: Bot):
                 window_end = due + timedelta(hours=config.CATCH_UP_WINDOW_HOURS)
                 if sub.last_sent == today or now < due or now > window_end:
                     continue
+                rose_line = None
+                if sub.rose_start:
+                    try:
+                        rose_line = rose.status_line(
+                            date.fromisoformat(sub.rose_start),
+                            now.date(),
+                            sub.rose_origin or "",
+                        )
+                    except ValueError:
+                        pass
                 text, last_pick = messages.compose_daily(
                     now.timetuple().tm_yday, sub.last_pick,
-                    sub.countdown_date, today=now.date(),
+                    sub.countdown_date, today=now.date(), rose_line=rose_line,
                 )
                 try:
                     await bot.send_message(chat_id, text)
@@ -427,6 +521,7 @@ async def main():
         BotCommand(command="time", description="⏰ Время ежедневного сообщения"),
         BotCommand(command="countdown", description="📅 Отсчёт до своей даты"),
         BotCommand(command="dates", description="🗓 Важные даты"),
+        BotCommand(command="rose", description="🌹 Моя виртуальная роза"),
         BotCommand(command="status", description="📋 Твой статус"),
         BotCommand(command="help", description="Помощь"),
         BotCommand(command="myid", description="Мой Telegram ID"),

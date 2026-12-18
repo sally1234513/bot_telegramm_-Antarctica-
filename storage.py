@@ -18,6 +18,8 @@ class Subscriber:
     subscribed: bool = True
     last_sent: str | None = None          # ISO-дата последней отправки
     last_pick: dict = field(default_factory=dict)  # индексы последних сообщений
+    rose_start: str | None = None         # ISO-дата посадки розы
+    rose_origin: str = ""                 # "bot" | "meeting"
 
     @property
     def countdown_date(self) -> date | None:
@@ -48,6 +50,7 @@ class Storage:
         self.path = path
         self._subs: dict[str, Subscriber] = {}
         self.admin_id: int | None = None
+        self.bot_launch: str = date.today().isoformat()
         self._load()
 
     def _load(self) -> None:
@@ -59,6 +62,7 @@ class Storage:
                 self._subs[chat_id] = Subscriber(**data)
             admin = raw.get("admin_id")
             self.admin_id = int(admin) if admin is not None else None
+            self.bot_launch = raw.get("bot_launch") or date.today().isoformat()
         except (json.JSONDecodeError, TypeError, KeyError, ValueError):
             # повреждённый файл не должен ронять бота
             pass
@@ -67,6 +71,7 @@ class Storage:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "admin_id": self.admin_id,
+            "bot_launch": self.bot_launch,
             "subscribers": {cid: asdict(s) for cid, s in self._subs.items()},
         }
         self.path.write_text(
