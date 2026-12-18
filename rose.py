@@ -12,12 +12,17 @@ from config import HER_NAME_GEN, NICKNAMES_HER
 from important_dates import plural_days
 
 # (название, эмодзи) — меняются каждые 7 дней
+# Начальный цвет — зелёно-голубой (индекс 0): роза открывается на 20-й день.
 COLORS = [
-    ("алая", "🌹"),
-    ("розовая", "🌸"),
-    ("жёлтая", "🌻"),
-    ("белая", "🌼"),
-    ("оранжевая", "🌺"),
+    ("зелёно-голубая", "💚💙"),
+    ("красная", "❤️"),
+    ("жёлтая", "💛"),
+    ("белая", "🤍"),
+    ("фиолетовая", "💜"),
+    ("чёрная", "🖤"),
+    ("оранжевая", "🧡"),
+    ("оранжево-белая", "🧡🤍"),
+    ("голубая", "💙"),
 ]
 
 # (минимальный возраст в днях, название стадии, эмодзи)
@@ -52,9 +57,24 @@ def stage_for(days: int) -> int:
     return idx
 
 
+def color_index(days: int) -> int:
+    """Цвет меняется каждые 7 дней, начиная с дня раскрытия (20-й день)."""
+    return (max(days - 20, 0) // 7) % len(COLORS)
+
+
 def color_for(days: int) -> tuple[str, str]:
-    """Цвет розы на сегодня (меняется каждые 7 дней)."""
-    return COLORS[(days // 7) % len(COLORS)]
+    """Цвет розы на сегодня."""
+    return COLORS[color_index(days)]
+
+
+def next_color_for(days: int) -> tuple[str, str]:
+    return COLORS[(color_index(days) + 1) % len(COLORS)]
+
+
+def color_change_in(days: int) -> int:
+    """Через сколько дней сменится цвет."""
+    rem = max(days - 20, 0) % 7
+    return 7 - rem if rem else 7
 
 
 def _bar(days: int) -> str:
@@ -110,8 +130,8 @@ def compose_rose(start: date, today: date, origin: str = "") -> str:
             f"через {left} {plural_days(left)}"
         )
     if stage_idx >= 4:
-        until = 7 - (days % 7)
-        next_color = COLORS[((days // 7) + 1) % len(COLORS)]
+        until = color_change_in(days)
+        next_color = next_color_for(days)
         lines.append(
             f"Цвет меняется каждые 7 дней. Следующий: "
             f"<b>{next_color[0]}</b> {next_color[1]} через {until} {plural_days(until)}"
