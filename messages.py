@@ -3,6 +3,7 @@ import html
 import random
 from datetime import date
 
+from config import HER_NAME, NICKNAMES_HER, NICKNAMES_HIM
 from important_dates import (format_congrats, format_countdown_line,
                              load_dates, plural_days, today_events,
                              upcoming_events)
@@ -13,6 +14,9 @@ GREETINGS = [
     "{name}, просыпайся, сегодня ты будешь сиять! ✨",
     "Доброе утро, моё солнышко! 🌅 {name}, ты сегодня просто чудо",
     "{name}, кофе уже готов, а моё «я тебя люблю» — тем более ☕💖",
+    "Доброе утро, {nick}! ☀️",
+    "{nick_c}, просыпайся — сегодня ты будешь сиять ✨",
+    "Привет, {nick} 💕 Твой {him} уже скучает",
 ]
 
 SIGN_OFFS = [
@@ -21,6 +25,9 @@ SIGN_OFFS = [
     "Думаю о тебе чаще, чем считаю овечек 🐑",
     "Твоя вторая половинка 💕",
     "Обнимаю тебя мысленно 🤗",
+    "Твой {him} 🐾",
+    "Крепко обнимаю, {nick} 🤗",
+    "Люблю тебя, {nick} 💗",
 ]
 
 COMPLIMENTS = [
@@ -54,6 +61,10 @@ COMPLIMENTS = [
     "Ты красивая внутри и снаружи — редкое сочетание 💎",
     "Я бы выбрал тебя снова. И снова. И ещё раз 🔁",
     "Ты — моё любимое «случайно», которое стало «навсегда» 💞",
+    "{nick_c}, ты сегодня особенно хороша — и это не комплимент, а факт 😍",
+    "Люблю тебя, {nick} 💖",
+    "Как здорово, что ты моя {nick} 🥰",
+    "Обнимаю тебя, {nick} — мысленно, но крепко 🤗",
 ]
 
 POEMS = [
@@ -109,7 +120,26 @@ HELP_TEXT = (
 )
 
 
-def compose_daily(name: str, day_index: int, last_pick: dict,
+def _ctx(display_name: str) -> dict:
+    """Контекст подстановки: имя и случайные ласкательные слова."""
+    nick = random.choice(NICKNAMES_HER)
+    return {
+        "name": display_name,
+        "nick": nick,
+        "nick_c": nick.capitalize(),
+        "him": random.choice(NICKNAMES_HIM),
+    }
+
+
+def _fmt(template: str, ctx: dict) -> str:
+    """Подставляет плейсхолдеры, не падая на чужих скобках."""
+    try:
+        return template.format(**ctx)
+    except (KeyError, IndexError, ValueError):
+        return template
+
+
+def compose_daily(day_index: int, last_pick: dict,
                   countdown: date | None = None,
                   today: date | None = None) -> tuple[str, dict]:
     """Собирает сообщение дня: приветствие + основное + отсчёт + подпись.
@@ -117,7 +147,8 @@ def compose_daily(name: str, day_index: int, last_pick: dict,
     Возвращает (текст, обновлённые индексы last_pick).
     """
     today = today or date.today()
-    display_name = html.escape(name or "моя родная")
+    display_name = html.escape(HER_NAME)
+    ctx = _ctx(display_name)
     kind = ("compliment", "poem", "reason")[day_index % 3]
     pool = {"compliment": COMPLIMENTS, "poem": POEMS, "reason": REASONS}[kind]
 
@@ -126,11 +157,11 @@ def compose_daily(name: str, day_index: int, last_pick: dict,
         idx = (idx + 1) % len(pool)  # не повторяем предыдущий
     last_pick[kind] = idx
 
-    parts = [random.choice(GREETINGS).format(name=display_name), ""]
+    parts = [_fmt(random.choice(GREETINGS), ctx), ""]
     if kind == "poem":
         parts.append(pool[idx])
     else:
-        parts.append("💌 " + pool[idx])
+        parts.append("💌 " + _fmt(pool[idx], ctx))
 
     # --- важные даты: поздравление, если сегодня особенный день ---
     dates = load_dates()
@@ -159,19 +190,26 @@ def compose_daily(name: str, day_index: int, last_pick: dict,
         parts.append(format_countdown_line(ev, days))
 
     parts.append("")
-    parts.append(random.choice(SIGN_OFFS))
+    parts.append(_fmt(random.choice(SIGN_OFFS), ctx))
     return "\n".join(parts), last_pick
 
 
-def compose_now(name: str, last_pick: dict) -> tuple[str, dict]:
+def compose_now(last_pick: dict) -> tuple[str, dict]:
     """Случайное тёплое сообщение по запросу."""
-    display_name = html.escape(name or "моя родная")
+    display_name = html.escape(HER_NAME)
+    ctx = _ctx(display_name)
     kind = random.choice(("compliment", "poem", "reason"))
     pool = {"compliment": COMPLIMENTS, "poem": POEMS, "reason": REASONS}[kind]
     idx = random.randrange(len(pool))
     if idx == last_pick.get(kind) and len(pool) > 1:
         idx = (idx + 1) % len(pool)
     last_pick[kind] = idx
-    body = ("💌 " + pool[idx]) if kind != "poem" else pool[idx]
-    text = f"{random.choice(GREETINGS).format(name=display_name)}\n\n{body}\n\n{random.choice(SIGN_OFFS)}"
+    body = _fmt(pool[idx], ctx)
+    if kind != "poem":
+        body = "💌 " + body
+    text = (
+        f"{_fmt(random.choice(GREETINGS), ctx)}\n\n"
+        f"{body}\n\n"
+        f"{_fmt(random.choice(SIGN_OFFS), ctx)}"
+    )
     return text, last_pick

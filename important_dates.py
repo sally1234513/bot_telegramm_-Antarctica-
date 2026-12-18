@@ -67,7 +67,7 @@ DEFAULT_DATES: list[ImportantDate] = [
         ),
     ),
     ImportantDate(
-        name="Твой день рождения", month=4, day=8, kind="birthday", year=2007,
+        name="Твой день рождения", month=4, day=8, kind="birthday", year=2008,
         countdown_label="твоего дня рождения",
         congrats=(
             "🎂 <b>С ДНЁМ РОЖДЕНИЯ, {name}!</b>\n"
@@ -170,7 +170,15 @@ class _SafeFormat(dict):
 def format_congrats(ev: ImportantDate, display_name: str, today: date) -> str:
     if not ev.congrats:
         return f"🎉 Сегодня особенный день: <b>{ev.name}</b>!"
-    ctx = _SafeFormat(name=display_name)
+    import random as _random
+    from config import NICKNAMES_HER, NICKNAMES_HIM
+    nick = _random.choice(NICKNAMES_HER)
+    ctx = _SafeFormat(
+        name=display_name,
+        nick=nick,
+        nick_c=nick.capitalize(),
+        him=_random.choice(NICKNAMES_HIM),
+    )
     if ev.kind == "birthday" and ev.year:
         age = today.year - ev.year
         ctx["age"] = f"{age} {plural_years(age)}"

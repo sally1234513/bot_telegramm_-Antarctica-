@@ -64,11 +64,12 @@ async def cmd_start(message: Message):
     sub = storage.upsert(message.chat.id, name=name, subscribed=True)
     tz_time = sub.time
     text = (
-        f"Привет, {esc(name) if name else 'родная'}! 💕\n\n"
-        "Я — твой личный бот с тёплыми словами. "
+        f"Привет, {esc(config.HER_NAME)}! 💕\n\n"
+        f"Я — {esc(config.HIS_NAME)}, только в цифровом виде 🤖 "
         "Каждый день я буду присылать тебе комплимент, стих или признание в любви.\n\n"
         f"⏰ Время по умолчанию: <b>{tz_time}</b> (изменить: /time 09:00)\n"
-        "📅 Хочешь отсчёт до важной даты? /countdown 31.12.2026\n\n"
+        "🗓 Все важные даты: /dates\n"
+        "📅 Отсчёт до своей даты: /countdown 31.12.2026\n\n"
         "Просто напиши /help — и я расскажу, что умею 😊"
     )
     await message.answer(text, reply_markup=MAIN_KEYBOARD)
@@ -90,7 +91,7 @@ async def cmd_stop(message: Message):
 @dp.message(Command("now"))
 async def cmd_now(message: Message):
     sub = storage.upsert(message.chat.id, name=message.from_user.first_name or "")
-    text, last_pick = messages.compose_now(sub.name, sub.last_pick)
+    text, last_pick = messages.compose_now(sub.last_pick)
     sub.last_pick = last_pick
     storage.save()
     await message.answer(text)
@@ -281,7 +282,7 @@ async def scheduler_loop(bot: Bot):
                 if sub.last_sent == today or now < due or now > window_end:
                     continue
                 text, last_pick = messages.compose_daily(
-                    sub.name, now.timetuple().tm_yday, sub.last_pick,
+                    now.timetuple().tm_yday, sub.last_pick,
                     sub.countdown_date, today=now.date(),
                 )
                 try:
