@@ -1,0 +1,290 @@
+"""Бот-комплиментатор: ежедневные тёплые сообщения для любимой девушки.
+
+Запуск:  python main.py
+Помощь:  команда /help внутри Telegram.
+"""
+import asyncio
+import html
+import logging
+from datetime import datetime, timedelta, time as dtime
+
+from aiogram import Bot, Dispatcher, F
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.filters import Command, CommandStart
+from aiogram.types import (BotCommand, KeyboardButton, Message,
+                           ReplyKeyboardMarkup)
+
+import config
+import messages
+from storage import Storage, normalize_time, parse_date
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("bot")
+
+dp = Dispatcher()
+storage = Storage()
+
+# Кто ждёт от бота ввод времени (вместо полного FSM — проще и надёжно)
+awaiting_time: set[int] = set()
+awaiting_date: set[int] = set()
+
+MAIN_KEYBOARD = ReplyKeyboardMarkup(
+    keyboard=[
+        [KeyboardButton(text="💌 Комплимент сейчас")],
+        [KeyboardButton(text="📅 Мой статус"), KeyboardButton(text="⏰ Время")],
+    ],
+    resize_keyboard=True,
+)
+
+
+def get_tz():
+    from zoneinfo import ZoneInfo
+    try:
+        return ZoneInfo(config.TIMEZONE)
+    except Exception:
+        log.warning("Часовой пояс %s недоступен, используем UTC", config.TIMEZONE)
+        return ZoneInfo("UTC")
+
+
+def esc(text: str) -> str:
+    return html.escape(text or "")
+
+
+# --------------------------------------------------------------------------- #
+#  Команды
+# --------------------------------------------------------------------------- #
+
+@dp.message(CommandStart())
+async def cmd_start(message: Message):
+    name = message.from_user.first_name or ""
+    sub = storage.upsert(message.chat.id, name=name, subscribed=True)
+    tz_time = sub.time
+    text = (
+        f"Привет, {esc(name) if name else 'родная'}! 💕\n\n"
+        "Я — твой личный бот с тёплыми словами. "
+        "Каждый день я буду присылать тебе комплимент, стих или признание в любви.\n\n"
+        f"⏰ Время по умолчанию: <b>{tz_time}</b> (изменить: /time 09:00)\n"
+        "📅 Хочешь отсчёт до важной даты? /countdown 31.12.2026\n\n"
+        "Просто напиши /help — и я расскажу, что умею 😊"
+    )
+    await message.answer(text, reply_markup=MAIN_KEYBOARD)
+
+
+@dp.message(Command("help"))
+async def cmd_help(message: Message):
+    await message.answer(messages.HELP_TEXT)
+
+
+@dp.message(Command("stop"))
+async def cmd_stop(message: Message):
+    storage.upsert(message.chat.id, subscribed=False)
+    await message.answer(
+        "Хорошо, отписываюсь 😢 Но /start вернёт меня в любой момент 💞"
+    )
+
+
+@dp.message(Command("now"))
+async def cmd_now(message: Message):
+    sub = storage.upsert(message.chat.id, name=message.from_user.first_name or "")
+    text, last_pick = messages.compose_now(sub.name, sub.last_pick)
+    sub.last_pick = last_pick
+    storage.save()
+    await message.answer(text)
+
+
+@dp.message(Command("status"))
+async def cmd_status(message: Message):
+    await send_status(message)
+
+
+@dp.message(F.text == "📅 Мой статус")
+async def btn_status(message: Message):
+    awaiting_time.discard(message.chat.id)
+    awaiting_date.discard(message.chat.id)
+    await send_status(message)
+
+
+async def send_status(message: Message):
+    sub = storage.get(message.chat.id)
+    if not sub or not sub.subscribed:
+        await message.answer("Ты пока не подписан(а). Напиши /start 💕")
+        return
+    tz = get_tz()
+    now = datetime.now(tz)
+    hh, mm = map(int, sub.time.split(":"))
+    due = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if now >= due:
+        due += timedelta(days=1)
+    lines = [
+        "📋 <b>Твой статус:</b>",
+        f"⏰ Ежедневное время: <b>{sub.time}</b>",
+        f"📨 Следующее сообщение: <b>{due.strftime('%d.%m %H:%M')}</b>",
+    ]
+    if sub.countdown_date:
+        days = (sub.countdown_date - now.date()).days
+        if days > 0:
+            lines.append(f"📅 Отсчёт до {sub.countdown_date.strftime('%d.%m.%Y')}: <b>{days} дней</b> 💕")
+        elif days == 0:
+            lines.append("🎉 <b>Сегодня особенный день!</b>")
+        else:
+            lines.append(f"📅 Дата {sub.countdown_date.strftime('%d.%m.%Y')} уже прошла 🥰")
+    await message.answer("\n".join(lines))
+
+
+@dp.message(Command("time"))
+async def cmd_time(message: Message, command=None):
+    args = (message.text or "").split(maxsplit=1)
+    if len(args) == 2:
+        new_time = normalize_time(args[1])
+        if new_time:
+            storage.upsert(message.chat.id, time=new_time)
+            await message.answer(f"✅ Принято! Каждый день в <b>{new_time}</b> жди тёплые слова ⏰")
+            return
+    awaiting_time.add(message.chat.id)
+    await message.answer(
+        "Пришли время в формате <b>ЧЧ:ММ</b>, например <code>09:00</code>\n"
+        "(или отправь /time 09:00 сразу)"
+    )
+
+
+@dp.message(F.text == "⏰ Время")
+async def btn_time(message: Message):
+    awaiting_time.add(message.chat.id)
+    await message.answer("Пришли время в формате <b>ЧЧ:ММ</b>, например <code>09:00</code> ⏰")
+
+
+@dp.message(Command("countdown"))
+async def cmd_countdown(message: Message):
+    args = (message.text or "").split(maxsplit=1)
+    if len(args) == 2 and args[1].strip().lower() in ("clear", "сброс", "отмена"):
+        storage.upsert(message.chat.id, countdown=None)
+        await message.answer("❌ Отсчёт сброшен.")
+        return
+    if len(args) == 2:
+        d = parse_date(args[1])
+        if d:
+            storage.upsert(message.chat.id, countdown=d.isoformat())
+            days = (d - datetime.now(get_tz()).date()).days
+            extra = f" — осталось <b>{days}</b> дней 💕" if days > 0 else ""
+            await message.answer(
+                f"📅 Записала! Отсчёт до <b>{d.strftime('%d.%m.%Y')}</b>{extra} "
+                "буду упоминать в ежедневных сообщениях."
+            )
+            return
+    awaiting_date.add(message.chat.id)
+    await message.answer(
+        "Пришли дату в формате <b>ДД.ММ.ГГГГ</b>, например <code>31.12.2026</code>\n"
+        "(сбросить: /countdown clear)"
+    )
+
+
+# --------------------------------------------------------------------------- #
+#  Текстовые сообщения (ответы на кнопки и «ожидание» ввода)
+# --------------------------------------------------------------------------- #
+
+@dp.message(F.text == "💌 Комплимент сейчас")
+async def btn_now(message: Message):
+    awaiting_time.discard(message.chat.id)
+    awaiting_date.discard(message.chat.id)
+    await cmd_now(message)
+
+
+@dp.message(F.text)
+async def any_text(message: Message):
+    chat_id = message.chat.id
+    text = (message.text or "").strip()
+
+    if chat_id in awaiting_time:
+        awaiting_time.discard(chat_id)
+        new_time = normalize_time(text)
+        if new_time:
+            storage.upsert(chat_id, time=new_time)
+            await message.answer(f"✅ Каждый день в <b>{new_time}</b> жди тёплые слова ⏰")
+        else:
+            await message.answer("❌ Не поняла формат. Нужно так: <code>09:00</code>")
+        return
+
+    if chat_id in awaiting_date:
+        awaiting_date.discard(chat_id)
+        d = parse_date(text)
+        if d:
+            storage.upsert(chat_id, countdown=d.isoformat())
+            days = (d - datetime.now(get_tz()).date()).days
+            extra = f" — осталось <b>{days}</b> дней 💕" if days > 0 else ""
+            await message.answer(f"📅 Записала! Отсчёт до <b>{d.strftime('%d.%m.%Y')}</b>{extra}.")
+        else:
+            await message.answer("❌ Не поняла дату. Нужно так: <code>31.12.2026</code>")
+
+
+# --------------------------------------------------------------------------- #
+#  Планировщик: раз в 20 секунд проверяем, кому пора писать
+# --------------------------------------------------------------------------- #
+
+async def scheduler_loop(bot: Bot):
+    tz = get_tz()
+    while True:
+        try:
+            now = datetime.now(tz)
+            today = now.date().isoformat()
+            for chat_id, sub in storage.all():
+                if not sub.subscribed:
+                    continue
+                hh, mm = map(int, sub.time.split(":"))
+                due = datetime.combine(now.date(), dtime(hh, mm), tzinfo=tz)
+                window_end = due + timedelta(hours=config.CATCH_UP_WINDOW_HOURS)
+                if sub.last_sent == today or now < due or now > window_end:
+                    continue
+                text, last_pick = messages.compose_daily(
+                    sub.name, now.timetuple().tm_yday, sub.last_pick, sub.countdown_date
+                )
+                try:
+                    await bot.send_message(chat_id, text)
+                except Exception as exc:
+                    log.warning("Не удалось отправить %s: %s", chat_id, exc)
+                    continue
+                sub.last_sent = today
+                sub.last_pick = last_pick
+                storage.save()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Ошибка планировщика")
+        await asyncio.sleep(20)
+
+
+# --------------------------------------------------------------------------- #
+#  Точка входа
+# --------------------------------------------------------------------------- #
+
+async def main():
+    if not config.BOT_TOKEN:
+        raise SystemExit(
+            "Не задан BOT_TOKEN.\n"
+            "Скопируй .env.example в .env и впиши токен от @BotFather."
+        )
+    bot = Bot(
+        token=config.BOT_TOKEN,
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+    )
+    await bot.set_my_commands([
+        BotCommand(command="now", description="💌 Комплимент прямо сейчас"),
+        BotCommand(command="time", description="⏰ Время ежедневного сообщения"),
+        BotCommand(command="countdown", description="📅 Отсчёт до важной даты"),
+        BotCommand(command="status", description="📋 Твой статус"),
+        BotCommand(command="help", description="Помощь"),
+        BotCommand(command="stop", description="Отписаться"),
+    ])
+    asyncio.create_task(scheduler_loop(bot))
+    log.info("Бот запущен (tz=%s, default time=%s)", config.TIMEZONE, config.DEFAULT_TIME)
+    try:
+        await dp.start_polling(bot)
+    finally:
+        await bot.session.close()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        log.info("Останавливаюсь...")
