@@ -30,15 +30,42 @@ storage = Storage()
 # Кто ждёт от бота ввод времени (вместо полного FSM — проще и надёжно)
 awaiting_time: set[int] = set()
 awaiting_date: set[int] = set()
+awaiting_forward: set[int] = set()  # админ пишет сообщение для неё
 
-MAIN_KEYBOARD = ReplyKeyboardMarkup(
-    keyboard=[
-        [KeyboardButton(text="💌 Комплимент сейчас")],
-        [KeyboardButton(text="🗓 Даты"), KeyboardButton(text="📅 Мой статус")],
-        [KeyboardButton(text="⏰ Время")],
-    ],
-    resize_keyboard=True,
-)
+
+def is_admin(chat_id: int) -> bool:
+    if config.ADMIN_ID is not None:
+        return chat_id == config.ADMIN_ID
+    return storage.admin_id == chat_id
+
+
+def main_keyboard(chat_id: int) -> ReplyKeyboardMarkup:
+    rows = [[KeyboardButton(text="💌 Комплимент сейчас")]]
+    if is_admin(chat_id):
+        rows.append([KeyboardButton(text="💌 Отправить сообщение ей")])
+    rows.append([KeyboardButton(text="🗓 Даты"), KeyboardButton(text="📅 Мой статус")])
+    rows.append([KeyboardButton(text="⏰ Время")])
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
+
+
+async def deliver(bot, sender_id: int, text: str | None = None,
+                  source: Message | None = None) -> int:
+    """Отправить всем подписчицам (кроме отправителя). Число получателей."""
+    count = 0
+    for chat_id, sub in storage.all():
+        if chat_id == sender_id:
+            continue
+        if not sub.subscribed:
+            continue
+        try:
+            if source is not None:
+                await source.copy_to(chat_id)
+            else:
+                await bot.send_message(chat_id, text)
+            count += 1
+        except Exception as exc:
+            log.warning("Не удалось доставить %s: %s", chat_id, exc)
+    return count
 
 
 def get_tz():
@@ -62,6 +89,8 @@ def esc(text: str) -> str:
 async def cmd_start(message: Message):
     name = message.from_user.first_name or ""
     sub = storage.upsert(message.chat.id, name=name, subscribed=True)
+    if storage.admin_id is None and config.ADMIN_ID is None:
+        storage.set_admin(message.chat.id)
     tz_time = sub.time
     text = (
         f"Привет, {esc(config.HER_NAME)}! 💕\n\n"
@@ -72,12 +101,23 @@ async def cmd_start(message: Message):
         "📅 Отсчёт до своей даты: /countdown 31.12.2026\n\n"
         "Просто напиши /help — и я расскажу, что умею 😊"
     )
-    await message.answer(text, reply_markup=MAIN_KEYBOARD)
+    if is_admin(message.chat.id):
+        text += (
+            "\n\n💌 <b>Для тебя:</b> нажми «Отправить сообщение ей» "
+            "или напиши <code>/msg текст</code> — и я сразу передам ей."
+        )
+    await message.answer(text, reply_markup=main_keyboard(message.chat.id))
 
 
 @dp.message(Command("help"))
 async def cmd_help(message: Message):
-    await message.answer(messages.HELP_TEXT)
+    text = messages.HELP_TEXT
+    if is_admin(message.chat.id):
+        text += (
+            "\n💌 /msg текст — передать сообщение ей\n"
+            "/cancel — отменить отправку"
+        )
+    await message.answer(text)
 
 
 @dp.message(Command("stop"))
@@ -106,6 +146,7 @@ async def cmd_status(message: Message):
 async def btn_status(message: Message):
     awaiting_time.discard(message.chat.id)
     awaiting_date.discard(message.chat.id)
+    awaiting_forward.discard(message.chat.id)
     await send_status(message)
 
 
@@ -161,6 +202,7 @@ async def cmd_time(message: Message, command=None):
 @dp.message(F.text == "⏰ Время")
 async def btn_time(message: Message):
     awaiting_time.add(message.chat.id)
+    awaiting_forward.discard(message.chat.id)
     await message.answer("Пришли время в формате <b>ЧЧ:ММ</b>, например <code>09:00</code> ⏰")
 
 
@@ -198,6 +240,7 @@ async def cmd_dates(message: Message):
 async def btn_dates(message: Message):
     awaiting_time.discard(message.chat.id)
     awaiting_date.discard(message.chat.id)
+    awaiting_forward.discard(message.chat.id)
     await send_dates(message)
 
 
@@ -226,6 +269,60 @@ async def send_dates(message: Message):
 
 
 # --------------------------------------------------------------------------- #
+#  Админ: передать своё сообщение ей
+# --------------------------------------------------------------------------- #
+
+@dp.message(Command("msg"))
+async def cmd_msg(message: Message):
+    if not is_admin(message.chat.id):
+        await message.answer("Эта команда только для админа 😉")
+        return
+    args = (message.text or "").split(maxsplit=1)
+    if len(args) < 2 or not args[1].strip():
+        awaiting_forward.add(message.chat.id)
+        awaiting_time.discard(message.chat.id)
+        awaiting_date.discard(message.chat.id)
+        await message.answer(
+            "Напиши сообщение следующим сообщением — я передам ей 💌\n"
+            "Или сразу: <code>/msg текст</code>"
+        )
+        return
+    n = await deliver(message.bot, message.chat.id, text=args[1].strip())
+    await message.answer("Отправлено ✅" if n else "Никто не подписан 😢")
+
+
+@dp.message(Command("cancel"))
+async def cmd_cancel(message: Message):
+    awaiting_forward.discard(message.chat.id)
+    awaiting_time.discard(message.chat.id)
+    awaiting_date.discard(message.chat.id)
+    await message.answer("Отменено 👌")
+
+
+@dp.message(Command("myid"))
+async def cmd_myid(message: Message):
+    uid = message.from_user.id if message.from_user else message.chat.id
+    await message.answer(
+        f"Твой Telegram ID: <code>{uid}</code>\n"
+        "Можно вписать его в ADMIN_ID в файле .env"
+    )
+
+
+@dp.message(F.text == "💌 Отправить сообщение ей")
+async def btn_forward(message: Message):
+    if not is_admin(message.chat.id):
+        await message.answer("Это только для Егора 😉")
+        return
+    awaiting_forward.add(message.chat.id)
+    awaiting_time.discard(message.chat.id)
+    awaiting_date.discard(message.chat.id)
+    await message.answer(
+        "Жду сообщение — напиши или перешли что угодно (текст, фото, стикер), "
+        "и я сразу передам ей 💌\nОтмена: /cancel"
+    )
+
+
+# --------------------------------------------------------------------------- #
 #  Текстовые сообщения (ответы на кнопки и «ожидание» ввода)
 # --------------------------------------------------------------------------- #
 
@@ -233,6 +330,7 @@ async def send_dates(message: Message):
 async def btn_now(message: Message):
     awaiting_time.discard(message.chat.id)
     awaiting_date.discard(message.chat.id)
+    awaiting_forward.discard(message.chat.id)
     await cmd_now(message)
 
 
@@ -240,6 +338,16 @@ async def btn_now(message: Message):
 async def any_text(message: Message):
     chat_id = message.chat.id
     text = (message.text or "").strip()
+
+    # админ пишет сообщение для неё — пересылаем как есть
+    if chat_id in awaiting_forward and is_admin(chat_id):
+        awaiting_forward.discard(chat_id)
+        n = await deliver(message.bot, message.chat.id, source=message)
+        await message.answer(
+            f"Отправлено ✅" if n else "Никто не подписан 😢"
+        )
+        return
+    awaiting_forward.discard(chat_id)
 
     if chat_id in awaiting_time:
         awaiting_time.discard(chat_id)
@@ -321,6 +429,7 @@ async def main():
         BotCommand(command="dates", description="🗓 Важные даты"),
         BotCommand(command="status", description="📋 Твой статус"),
         BotCommand(command="help", description="Помощь"),
+        BotCommand(command="myid", description="Мой Telegram ID"),
         BotCommand(command="stop", description="Отписаться"),
     ])
     asyncio.create_task(scheduler_loop(bot))

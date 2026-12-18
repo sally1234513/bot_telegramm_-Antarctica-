@@ -47,6 +47,7 @@ class Storage:
     def __init__(self, path: Path = DATA_FILE):
         self.path = path
         self._subs: dict[str, Subscriber] = {}
+        self.admin_id: int | None = None
         self._load()
 
     def _load(self) -> None:
@@ -56,16 +57,25 @@ class Storage:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             for chat_id, data in raw.get("subscribers", {}).items():
                 self._subs[chat_id] = Subscriber(**data)
-        except (json.JSONDecodeError, TypeError, KeyError):
+            admin = raw.get("admin_id")
+            self.admin_id = int(admin) if admin is not None else None
+        except (json.JSONDecodeError, TypeError, KeyError, ValueError):
             # повреждённый файл не должен ронять бота
             pass
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"subscribers": {cid: asdict(s) for cid, s in self._subs.items()}}
+        payload = {
+            "admin_id": self.admin_id,
+            "subscribers": {cid: asdict(s) for cid, s in self._subs.items()},
+        }
         self.path.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
         )
+
+    def set_admin(self, chat_id: int) -> None:
+        self.admin_id = chat_id
+        self.save()
 
     def get(self, chat_id: int) -> Subscriber | None:
         return self._subs.get(str(chat_id))
