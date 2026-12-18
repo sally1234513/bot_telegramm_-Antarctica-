@@ -1,15 +1,15 @@
-"""Виртуальная роза: стадии роста, цвета, статус.
-
-Полина выбирает, с какого дня растить: с первого дня бота
-или с даты знакомства. Роза меняется каждый день, а цвет — каждые 7 дней.
-"""
+"""Виртуальная роза: стадии роста, цвета, статус, фотографии."""
 from __future__ import annotations
 
 import random
 from datetime import date
+from pathlib import Path
 
 from config import HER_NAME_GEN, NICKNAMES_HER
 from important_dates import plural_days
+
+# Фото стадий и цветов: assets/rose/stage0..3.jpg, color0..8.jpg
+ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "rose"
 
 # (название, эмодзи) — меняются каждые 7 дней
 # Начальный цвет — зелёно-голубой (индекс 0): роза открывается на 20-й день.
@@ -83,18 +83,19 @@ def _bar(days: int) -> str:
     return f"[{'█' * filled}{'░' * (10 - filled)}] {pct}%"
 
 
-def _art(days: int, flower: str) -> str:
-    if days < 2:
-        return "     🌱\n─────┴─────"
-    if days < 5:
-        return "     🌿\n     │\n─────┴─────"
-    if days < 10:
-        return "    🌿\n     │\n  🌿─┤\n─────┴─────"
-    if days < 20:
-        return "   🌷\n     │\n  🌿─┤\n─────┴─────"
-    if days < 30:
-        return f"   {flower}✿\n     │\n  🌿─┤\n─────┴─────"
-    return f"  {flower}✿❀\n     │\n  🌿─┤\n─────┴─────"
+def photo_for(start: date, today: date) -> Path | None:
+    """Путь к фото розы на сегодня (стадия до20-го дня, дальше — цвет).
+
+    Начальный цвет (с20-го дня) — зелёно-голубой, color0.
+    """
+    days = max((today - start).days, 0)
+    stage_idx = stage_for(days)
+    if stage_idx >= 4:
+        name = f"color{color_index(days)}.jpg"  # раскрылась — цвет недели
+    else:
+        name = f"stage{stage_idx}.jpg"
+    path = ASSETS_DIR / name
+    return path if path.exists() else None
 
 
 def compose_rose(start: date, today: date, origin: str = "") -> str:
@@ -109,8 +110,6 @@ def compose_rose(start: date, today: date, origin: str = "") -> str:
     warm = random.choice(WARM_LINES).format(nick=random.choice(NICKNAMES_HER))
 
     lines = [f"🌹 Роза для {HER_NAME_GEN}", ""]
-    lines.append(f"<pre>{_art(days, flower)}</pre>")
-    lines.append("")
     lines.append(f"Стадия: <b>{stage_name}</b> {stage_emoji}")
     if stage_idx >= 4:
         lines.append(f"Цвет: <b>{color_name}</b> {flower}")

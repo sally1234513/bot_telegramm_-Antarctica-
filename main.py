@@ -12,8 +12,9 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
-from aiogram.types import (BotCommand, CallbackQuery, InlineKeyboardButton,
-                           InlineKeyboardMarkup, KeyboardButton, Message,
+from aiogram.types import (BotCommand, BufferedInputFile, CallbackQuery,
+                           InlineKeyboardButton, InlineKeyboardMarkup,
+                           InputMediaPhoto, KeyboardButton, Message,
                            ReplyKeyboardMarkup)
 
 import config
@@ -284,9 +285,7 @@ async def show_rose(message: Message):
         except ValueError:
             start = None
         if start:
-            await message.answer(
-                rose.compose_rose(start, today, sub.rose_origin or "")
-            )
+            await send_rose(message, start, today, sub.rose_origin or "")
             return
     # ещё не посажена — предлагаем выбрать день
     launch = date.fromisoformat(storage.bot_launch)
@@ -309,6 +308,17 @@ async def show_rose(message: Message):
         "🌹 Пока роза не посажена. Выбери, с какого дня её растить:",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
     )
+
+
+async def send_rose(target: Message, start: date, today: date, origin: str):
+    """Отправить розу: фото + подпись (или текст, если фото нет)."""
+    text = rose.compose_rose(start, today, origin)
+    photo = rose.photo_for(start, today)
+    if photo:
+        img = BufferedInputFile(photo.read_bytes(), filename=photo.name)
+        await target.answer_photo(img, caption=text)
+    else:
+        await target.answer(text)
 
 
 @dp.message(Command("rose"))
@@ -346,10 +356,22 @@ async def cb_rose(callback: CallbackQuery):
     text = rose.compose_rose(start, today, origin)
     await callback.answer("Посадила! 🌱")
     if callback.message:
-        try:
-            await callback.message.edit_text(text)
-        except Exception:
-            await callback.message.answer(text)
+        photo = rose.photo_for(start, today)
+        delivered = False
+        if photo:
+            try:
+                img = BufferedInputFile(photo.read_bytes(), filename=photo.name)
+                await callback.message.edit_media(
+                    InputMediaPhoto(media=img, caption=text, parse_mode="HTML")
+                )
+                delivered = True
+            except Exception:
+                delivered = False
+        if not delivered:
+            try:
+                await callback.message.edit_text(text, reply_markup=None)
+            except Exception:
+                await callback.message.answer(text)
 
 
 # --------------------------------------------------------------------------- #
