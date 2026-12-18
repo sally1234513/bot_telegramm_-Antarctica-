@@ -3,6 +3,10 @@ import html
 import random
 from datetime import date
 
+from important_dates import (format_congrats, format_countdown_line,
+                             load_dates, plural_days, today_events,
+                             upcoming_events)
+
 GREETINGS = [
     "{name}, доброе утро! ☀️",
     "Привет, {name}! 💕 Начни день с улыбки — я уже улыбаюсь, думая о тебе 😊",
@@ -97,7 +101,8 @@ HELP_TEXT = (
     "💌 <b>Вот что я умею:</b>\n\n"
     "/now — прямо сейчас прислать комплимент 💝\n"
     "/time 09:00 — установить время утреннего сообщения ⏰\n"
-    "/countdown 31.12.2026 — отсчёт до важной даты 📅\n"
+    "/dates — все важные даты и отсчёт до них 🗓\n"
+    "/countdown 31.12.2026 — отсчёт до своей даты 📅\n"
     "/status — что запланировано 📋\n"
     "/help — эта подсказка\n"
     "/stop — отписаться (но я буду скучать 😢)"
@@ -105,11 +110,13 @@ HELP_TEXT = (
 
 
 def compose_daily(name: str, day_index: int, last_pick: dict,
-                  countdown: date | None = None) -> tuple[str, dict]:
+                  countdown: date | None = None,
+                  today: date | None = None) -> tuple[str, dict]:
     """Собирает сообщение дня: приветствие + основное + отсчёт + подпись.
 
     Возвращает (текст, обновлённые индексы last_pick).
     """
+    today = today or date.today()
     display_name = html.escape(name or "моя родная")
     kind = ("compliment", "poem", "reason")[day_index % 3]
     pool = {"compliment": COMPLIMENTS, "poem": POEMS, "reason": REASONS}[kind]
@@ -125,19 +132,31 @@ def compose_daily(name: str, day_index: int, last_pick: dict,
     else:
         parts.append("💌 " + pool[idx])
 
+    # --- важные даты: поздравление, если сегодня особенный день ---
+    dates = load_dates()
+    for ev in today_events(dates, today):
+        parts.append("")
+        parts.append(format_congrats(ev, display_name, today))
+
+    # --- свой отсчёт (заданный командой /countdown) ---
     if countdown is not None:
-        days = (countdown - date.today()).days
-        if days < 0:
-            pass
-        elif days == 0:
+        days = (countdown - today).days
+        if days == 0:
             parts.append("")
             parts.append("🎉 <b>СЕГОДНЯ ТОТ САМЫЙ ДЕНЬ! ПОЗДРАВЛЯЮ!</b> 🎉")
-        elif days == 1:
+        elif days > 0:
             parts.append("")
-            parts.append("📅 До нашего особенного дня остался <b>1 день</b>! 💕")
-        else:
-            parts.append("")
-            parts.append(f"📅 До {countdown.strftime('%d.%m.%Y')} осталось <b>{days} дней</b> — я уже считаю! 💕")
+            parts.append(
+                f"📅 До {countdown.strftime('%d.%m.%Y')} осталось "
+                f"<b>{days} {plural_days(days)}</b> — я уже считаю! 💕"
+            )
+
+    # --- ближайшие важные даты (в окне UPCOMING_WINDOW_DAYS) ---
+    for ev, days in upcoming_events(dates, today):
+        if days == 0:
+            continue  # уже поздравили выше
+        parts.append("")
+        parts.append(format_countdown_line(ev, days))
 
     parts.append("")
     parts.append(random.choice(SIGN_OFFS))

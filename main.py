@@ -17,6 +17,8 @@ from aiogram.types import (BotCommand, KeyboardButton, Message,
 
 import config
 import messages
+from important_dates import (days_together, load_dates, meeting_date,
+                             plural_days, upcoming_events)
 from storage import Storage, normalize_time, parse_date
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -32,7 +34,8 @@ awaiting_date: set[int] = set()
 MAIN_KEYBOARD = ReplyKeyboardMarkup(
     keyboard=[
         [KeyboardButton(text="💌 Комплимент сейчас")],
-        [KeyboardButton(text="📅 Мой статус"), KeyboardButton(text="⏰ Время")],
+        [KeyboardButton(text="🗓 Даты"), KeyboardButton(text="📅 Мой статус")],
+        [KeyboardButton(text="⏰ Время")],
     ],
     resize_keyboard=True,
 )
@@ -121,6 +124,12 @@ async def send_status(message: Message):
         f"⏰ Ежедневное время: <b>{sub.time}</b>",
         f"📨 Следующее сообщение: <b>{due.strftime('%d.%m %H:%M')}</b>",
     ]
+    meeting = meeting_date(load_dates())
+    if meeting and meeting.year:
+        d = days_together(meeting, now.date())
+        lines.append(
+            f"💞 Мы вместе уже <b>{d} {plural_days(d)}</b>"
+        )
     if sub.countdown_date:
         days = (sub.countdown_date - now.date()).days
         if days > 0:
@@ -177,6 +186,42 @@ async def cmd_countdown(message: Message):
         "Пришли дату в формате <b>ДД.ММ.ГГГГ</b>, например <code>31.12.2026</code>\n"
         "(сбросить: /countdown clear)"
     )
+
+
+@dp.message(Command("dates"))
+async def cmd_dates(message: Message):
+    await send_dates(message)
+
+
+@dp.message(F.text == "🗓 Даты")
+async def btn_dates(message: Message):
+    awaiting_time.discard(message.chat.id)
+    awaiting_date.discard(message.chat.id)
+    await send_dates(message)
+
+
+async def send_dates(message: Message):
+    today = datetime.now(get_tz()).date()
+    dates = load_dates()
+    if not dates:
+        await message.answer("Пока нет важных дат 😌")
+        return
+    lines = ["🗓 <b>Важные даты:</b>", ""]
+    for ev, days in upcoming_events(dates, today, window=None):
+        if days == 0:
+            mark = "— <b>сегодня! 🎉</b>"
+        elif days == 1:
+            mark = "— <b>завтра!</b>"
+        else:
+            mark = f"— через {days} {plural_days(days)}"
+        extra = ""
+        if ev.kind == "birthday" and ev.year:
+            age = ev.next_occurrence(today).year - ev.year
+            extra = f" (исполнится {age})"
+        lines.append(
+            f"• {ev.day:02d}.{ev.month:02d} — {ev.name} {mark}{extra}"
+        )
+    await message.answer("\n".join(lines))
 
 
 # --------------------------------------------------------------------------- #
@@ -236,7 +281,8 @@ async def scheduler_loop(bot: Bot):
                 if sub.last_sent == today or now < due or now > window_end:
                     continue
                 text, last_pick = messages.compose_daily(
-                    sub.name, now.timetuple().tm_yday, sub.last_pick, sub.countdown_date
+                    sub.name, now.timetuple().tm_yday, sub.last_pick,
+                    sub.countdown_date, today=now.date(),
                 )
                 try:
                     await bot.send_message(chat_id, text)
@@ -270,7 +316,8 @@ async def main():
     await bot.set_my_commands([
         BotCommand(command="now", description="💌 Комплимент прямо сейчас"),
         BotCommand(command="time", description="⏰ Время ежедневного сообщения"),
-        BotCommand(command="countdown", description="📅 Отсчёт до важной даты"),
+        BotCommand(command="countdown", description="📅 Отсчёт до своей даты"),
+        BotCommand(command="dates", description="🗓 Важные даты"),
         BotCommand(command="status", description="📋 Твой статус"),
         BotCommand(command="help", description="Помощь"),
         BotCommand(command="stop", description="Отписаться"),
