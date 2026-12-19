@@ -10,7 +10,9 @@ from datetime import date, datetime, timedelta, time as dtime
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramNetworkError
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (BotCommand, BufferedInputFile, CallbackQuery,
                            InlineKeyboardButton, InlineKeyboardMarkup,
@@ -528,6 +530,28 @@ async def scheduler_loop(bot: Bot):
 #  Точка входа
 # --------------------------------------------------------------------------- #
 
+def net_error_help(e: Exception) -> str:
+    """Дружелюбная подсказка, если Telegram недоступен по сети."""
+    if config.PROXY:
+        proxy_line = f"Прокси задан в .env: {config.PROXY} — проверь, что он запущен."
+    else:
+        proxy_line = (
+            "Если сеть блокирует Telegram — включи VPN или добавь в .env строку:\n"
+            "  PROXY=http://127.0.0.1:7890   (порт своего прокси, например Clash)"
+        )
+    return (
+        "Не удалось связаться с Telegram (api.telegram.org).\n"
+        f"Причина: {type(e).__name__}: {e}\n\n"
+        "Проверь по порядку:\n"
+        " 1) интернет есть — открой любой сайт в браузере;\n"
+        " 2) открой https://api.telegram.org в браузере — должен появиться JSON;\n"
+        " 3) в PowerShell выполни:\n"
+        "       Test-NetConnection api.telegram.org -Port 443\n"
+        "    TcpTestSucceeded = False значит соединение блокируется.\n"
+        f" {proxy_line}"
+    )
+
+
 async def main():
     if not config.BOT_TOKEN:
         p = config.ENV_PATH
@@ -544,25 +568,34 @@ async def main():
             "  2) первая строка ровно: BOT_TOKEN=9079697764:AA...\n"
             "  3) .env лежит рядом с config.py (не в другой папке)."
         )
+    session = AiohttpSession(proxy=config.PROXY) if config.PROXY else None
     bot = Bot(
         token=config.BOT_TOKEN,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+        session=session,
     )
-    await bot.set_my_commands([
-        BotCommand(command="now", description="💌 Комплимент прямо сейчас"),
-        BotCommand(command="time", description="⏰ Время ежедневного сообщения"),
-        BotCommand(command="countdown", description="📅 Отсчёт до своей даты"),
-        BotCommand(command="dates", description="🗓 Важные даты"),
-        BotCommand(command="rose", description="🌹 Моя виртуальная роза"),
-        BotCommand(command="status", description="📋 Твой статус"),
-        BotCommand(command="help", description="Помощь"),
-        BotCommand(command="myid", description="Мой Telegram ID"),
-        BotCommand(command="stop", description="Отписаться"),
-    ])
+    try:
+        await bot.set_my_commands([
+            BotCommand(command="now", description="💌 Комплимент прямо сейчас"),
+            BotCommand(command="time", description="⏰ Время ежедневного сообщения"),
+            BotCommand(command="countdown", description="📅 Отсчёт до своей даты"),
+            BotCommand(command="dates", description="🗓 Важные даты"),
+            BotCommand(command="rose", description="🌹 Моя виртуальная роза"),
+            BotCommand(command="status", description="📋 Твой статус"),
+            BotCommand(command="help", description="Помощь"),
+            BotCommand(command="myid", description="Мой Telegram ID"),
+            BotCommand(command="stop", description="Отписаться"),
+        ])
+    except TelegramNetworkError as e:
+        await bot.session.close()
+        raise SystemExit(net_error_help(e))
     asyncio.create_task(scheduler_loop(bot))
-    log.info("Бот запущен (tz=%s, default time=%s)", config.TIMEZONE, config.DEFAULT_TIME)
+    log.info("Бот запущен (tz=%s, default time=%s, proxy=%s)",
+             config.TIMEZONE, config.DEFAULT_TIME, config.PROXY or "нет")
     try:
         await dp.start_polling(bot)
+    except TelegramNetworkError as e:
+        raise SystemExit(net_error_help(e))
     finally:
         await bot.session.close()
 

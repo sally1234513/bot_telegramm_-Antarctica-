@@ -32,6 +32,9 @@ _load_env(ENV_PATH)
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 TIMEZONE = os.getenv("TIMEZONE", "Europe/Moscow").strip()
+# Прокси для Telegram, если сеть блокирует api.telegram.org.
+# Пример: PROXY=http://127.0.0.1:7890 (Clash и т.п.). Пусто = напрямую.
+PROXY = os.getenv("PROXY", "").strip()
 DEFAULT_TIME = os.getenv("DEFAULT_TIME", "09:00").strip()
 DATA_FILE = BASE_DIR / "data" / "subscribers.json"
 DATES_FILE = BASE_DIR / "dates.json"  # важные даты (праздники, дни рождения)
